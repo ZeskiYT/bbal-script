@@ -53,7 +53,7 @@ local originalRightArmSize, originalLeftArmSize
 local Window = Rayfield:CreateWindow({
     Name = "Basketball Legends",
     LoadingTitle = "Basketball Legends Script",
-    LoadingSubtitle = "by Your Name",
+    LoadingSubtitle = "by Marz :)",
     ConfigurationSaving = {
         Enabled = true,
         FolderName = "BasketballLegendsConfig",
