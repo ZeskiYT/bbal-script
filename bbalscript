@@ -1,0 +1,506 @@
+--[[
+    Basketball Legends Script
+    Features: Auto Green, Auto Guard, Speed Boost, and more
+    UI: Rayfield
+]]
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+
+-- Initialize Rayfield
+local Rayfield = loadstring(game:HttpGet('https://sirius.menu/rayfield'))()
+
+-- Player references
+local player = Players.LocalPlayer
+local character = player.Character or player.CharacterAdded:Wait()
+local humanoid = character:WaitForChild("Humanoid")
+local humanoidRootPart = character:WaitForChild("HumanoidRootPart")
+
+-- Game references
+local visualGui = player.PlayerGui:WaitForChild("Visual")
+local shootingElement = visualGui:WaitForChild("Shooting")
+local Shoot = ReplicatedStorage.Packages.Knit.Services.ControlService.RE.Shoot
+
+-- Variables
+local autoShootEnabled = false
+local autoGuardEnabled = false
+local speedBoostEnabled = false
+local autoReboundEnabled = false
+local ballMagnetEnabled = false
+local stealReachEnabled = false
+
+local shootPower = 0.95
+local guardDistance = 10
+local predictionTime = 0.3
+local speedAmount = 20
+local reboundOffset = 3
+local magnetDistance = 30
+local stealReachMultiplier = 2
+
+-- Connections
+local visibleConn = nil
+local autoGuardConnection = nil
+local speedBoostConnection = nil
+local reboundConnection = nil
+local magnetConnection = nil
+
+-- Original arm sizes for steal reach
+local originalRightArmSize, originalLeftArmSize
+
+-- Create Window
+local Window = Rayfield:CreateWindow({
+    Name = "Basketball Legends",
+    LoadingTitle = "Basketball Legends Script",
+    LoadingSubtitle = "by Your Name",
+    ConfigurationSaving = {
+        Enabled = true,
+        FolderName = "BasketballLegendsConfig",
+        FileName = "Config"
+    },
+    Discord = {
+        Enabled = false,
+        Invite = "",
+        RememberJoins = true
+    },
+    KeySystem = false
+})
+
+-- Tabs
+local ShootingTab = Window:CreateTab("Shooting", 4483362458)
+local DefenseTab = Window:CreateTab("Defense", 4483362458)
+local MovementTab = Window:CreateTab("Movement", 4483362458)
+local MiscTab = Window:CreateTab("Misc", 4483362458)
+
+-- Shooting Section
+local ShootingSection = ShootingTab:CreateSection("Auto Shooting")
+
+local AutoShootToggle = ShootingTab:CreateToggle({
+    Name = "Auto Green",
+    CurrentValue = false,
+    Flag = "AutoShootToggle",
+    Callback = function(Value)
+        autoShootEnabled = Value
+        if autoShootEnabled then
+            if not visibleConn then
+                visibleConn = shootingElement:GetPropertyChangedSignal("Visible"):Connect(function()
+                    if autoShootEnabled and shootingElement.Visible == true then
+                        task.wait(0.25)
+                        Shoot:FireServer(shootPower)
+                    end
+                end)
+            end
+        else
+            if visibleConn then
+                visibleConn:Disconnect()
+                visibleConn = nil
+            end
+        end
+    end,
+})
+
+local ShootPowerSlider = ShootingTab:CreateSlider({
+    Name = "Shot Power (0.50 = Mediocre, 0.95 = Perfect)",
+    Range = {50, 100},
+    Increment = 1,
+    Suffix = "%",
+    CurrentValue = 95,
+    Flag = "ShootPowerSlider",
+    Callback = function(Value)
+        shootPower = Value / 100
+    end,
+})
+
+-- Defense Section
+local DefenseSection = DefenseTab:CreateSection("Auto Guard")
+
+local function findPlayerWithBall()
+    for _, model in pairs(workspace:GetChildren()) do
+        if model:IsA("Model") and model:FindFirstChild("HumanoidRootPart") and model ~= player.Character then
+            local basketball = model:FindFirstChild("Basketball")
+            if basketball and basketball:IsA("Tool") then
+                return model, model:FindFirstChild("HumanoidRootPart")
+            end
+        end
+    end
+    
+    local looseBall = workspace:FindFirstChild("Basketball")
+    if looseBall and looseBall:IsA("BasePart") then
+        local closestPlayer = nil
+        local closestDistance = math.huge
+        
+        for _, model in pairs(workspace:GetChildren()) do
+            if model:IsA("Model") and model:FindFirstChild("HumanoidRootPart") and model ~= player.Character then
+                local rootPart = model:FindFirstChild("HumanoidRootPart")
+                local distance = (looseBall.Position - rootPart.Position).Magnitude
+                
+                if distance < closestDistance and distance < 15 then
+                    closestDistance = distance
+                    closestPlayer = model
+                end
+            end
+        end
+        
+        if closestPlayer then
+            return closestPlayer, closestPlayer:FindFirstChild("HumanoidRootPart")
+        end
+    end
+    
+    return nil, nil
+end
+
+local lastPositions = {}
+
+local function autoGuard()
+    if not autoGuardEnabled then return end
+    
+    local character = player.Character
+    if not character then return end
+    
+    local humanoid = character:FindFirstChildOfClass("Humanoid")
+    local rootPart = character:FindFirstChild("HumanoidRootPart")
+    if not humanoid or not rootPart then return end
+    
+    local ballCarrier, ballCarrierRoot = findPlayerWithBall()
+    
+    if ballCarrier and ballCarrierRoot then
+        local distance = (rootPart.Position - ballCarrierRoot.Position).Magnitude
+        local currentPos = ballCarrierRoot.Position
+        local velocity = Vector3.new(0, 0, 0)
+        
+        if lastPositions[ballCarrier] then
+            velocity = (currentPos - lastPositions[ballCarrier]) / 0.03
+        end
+        lastPositions[ballCarrier] = currentPos
+        
+        local predictedPos = currentPos + (velocity * predictionTime)
+        local directionToOpponent = (predictedPos - rootPart.Position).Unit
+        local defensiveOffset = directionToOpponent * 5
+        local defensivePosition = predictedPos - defensiveOffset
+        
+        defensivePosition = Vector3.new(defensivePosition.X, rootPart.Position.Y, defensivePosition.Z)
+        
+        if distance <= guardDistance then
+            humanoid:MoveTo(defensivePosition)
+            
+            local VirtualInputManager = game:GetService("VirtualInputManager")
+            if distance <= 10 then
+                VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.F, false, game)
+            else
+                VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.F, false, game)
+            end
+        else
+            local VirtualInputManager = game:GetService("VirtualInputManager")
+            VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.F, false, game)
+        end
+    end
+end
+
+local AutoGuardKeybind = DefenseTab:CreateKeybind({
+    Name = "Auto Guard (Hold)",
+    CurrentKeybind = "G",
+    HoldToInteract = true,
+    Flag = "AutoGuardKeybind",
+    Callback = function(Keybind)
+    end,
+})
+
+-- Listen for G key to activate auto guard
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+    if input.KeyCode == Enum.KeyCode.G and not gameProcessed then
+        autoGuardEnabled = true
+        lastPositions = {}
+        if not autoGuardConnection then
+            autoGuardConnection = RunService.Heartbeat:Connect(autoGuard)
+        end
+    end
+end)
+
+UserInputService.InputEnded:Connect(function(input, gameProcessed)
+    if input.KeyCode == Enum.KeyCode.G then
+        autoGuardEnabled = false
+        
+        if autoGuardConnection then
+            autoGuardConnection:Disconnect()
+            autoGuardConnection = nil
+        end
+        
+        lastPositions = {}
+        
+        local VirtualInputManager = game:GetService("VirtualInputManager")
+        VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.F, false, game)
+    end
+end)
+
+local GuardDistanceSlider = DefenseTab:CreateSlider({
+    Name = "Guard Distance",
+    Range = {5, 20},
+    Increment = 1,
+    Suffix = " studs",
+    CurrentValue = 10,
+    Flag = "GuardDistanceSlider",
+    Callback = function(Value)
+        guardDistance = Value
+    end,
+})
+
+local PredictionTimeSlider = DefenseTab:CreateSlider({
+    Name = "Prediction Time",
+    Range = {0.1, 0.8},
+    Increment = 0.1,
+    Suffix = " sec",
+    CurrentValue = 0.3,
+    Flag = "PredictionTimeSlider",
+    Callback = function(Value)
+        predictionTime = Value
+    end,
+})
+
+-- Steal Reach Section
+local StealSection = DefenseTab:CreateSection("Steal Reach")
+
+local function updateHitboxSizes()
+    local char = player.Character
+    if not char then return end
+    
+    local rightArm = char:FindFirstChild("Right Arm") or char:FindFirstChild("RightHand") or char:FindFirstChild("RightLowerArm")
+    local leftArm = char:FindFirstChild("Left Arm") or char:FindFirstChild("LeftHand") or char:FindFirstChild("LeftLowerArm")
+    
+    if stealReachEnabled then
+        if rightArm then
+            if not originalRightArmSize then originalRightArmSize = rightArm.Size end
+            rightArm.Size = Vector3.new(
+                originalRightArmSize.X * stealReachMultiplier,
+                originalRightArmSize.Y * stealReachMultiplier,
+                originalRightArmSize.Z * stealReachMultiplier
+            )
+            rightArm.Transparency = 1
+            rightArm.CanCollide = false
+            rightArm.Massless = true
+        end
+        
+        if leftArm then
+            if not originalLeftArmSize then originalLeftArmSize = leftArm.Size end
+            leftArm.Size = Vector3.new(
+                originalLeftArmSize.X * stealReachMultiplier,
+                originalLeftArmSize.Y * stealReachMultiplier,
+                originalLeftArmSize.Z * stealReachMultiplier
+            )
+            leftArm.Transparency = 1
+            leftArm.CanCollide = false
+            leftArm.Massless = true
+        end
+    else
+        if rightArm and originalRightArmSize then
+            rightArm.Size = originalRightArmSize
+            rightArm.Transparency = 0
+            rightArm.CanCollide = false
+            rightArm.Massless = false
+            originalRightArmSize = nil
+        end
+        
+        if leftArm and originalLeftArmSize then
+            leftArm.Size = originalLeftArmSize
+            leftArm.Transparency = 0
+            leftArm.CanCollide = false
+            leftArm.Massless = false
+            originalLeftArmSize = nil
+        end
+    end
+end
+
+local StealReachToggle = DefenseTab:CreateToggle({
+    Name = "Steal Reach",
+    CurrentValue = false,
+    Flag = "StealReachToggle",
+    Callback = function(Value)
+        stealReachEnabled = Value
+        updateHitboxSizes()
+    end,
+})
+
+local StealReachSlider = DefenseTab:CreateSlider({
+    Name = "Reach Multiplier",
+    Range = {1, 10},
+    Increment = 0.5,
+    Suffix = "x",
+    CurrentValue = 2,
+    Flag = "StealReachSlider",
+    Callback = function(Value)
+        stealReachMultiplier = Value
+        if stealReachEnabled then
+            updateHitboxSizes()
+        end
+    end,
+})
+
+-- Movement Section
+local MovementSection = MovementTab:CreateSection("Speed Boost")
+
+local function startCFrameSpeed(speed)
+    local connection
+    connection = RunService.RenderStepped:Connect(function(deltaTime)
+        local character = player.Character
+        if not character then return end
+        local root = character:FindFirstChild("HumanoidRootPart")
+        local humanoid = character:FindFirstChildOfClass("Humanoid")
+        if not root or not humanoid then return end
+
+        local moveVec = humanoid.MoveDirection
+        if moveVec.Magnitude > 0 then
+            local speedDelta = math.max(speed - humanoid.WalkSpeed, 0)
+            root.CFrame = root.CFrame + (moveVec.Unit * speedDelta * deltaTime)
+        end
+    end)
+    return function()
+        if connection then
+            connection:Disconnect()
+        end
+    end
+end
+
+local SpeedBoostToggle = MovementTab:CreateToggle({
+    Name = "Speed Boost",
+    CurrentValue = false,
+    Flag = "SpeedBoostToggle",
+    Callback = function(Value)
+        speedBoostEnabled = Value
+        if Value then
+            if speedBoostConnection then speedBoostConnection() end
+            speedBoostConnection = startCFrameSpeed(speedAmount)
+        else
+            if speedBoostConnection then speedBoostConnection() end
+            speedBoostConnection = nil
+        end
+    end,
+})
+
+local SpeedAmountSlider = MovementTab:CreateSlider({
+    Name = "Speed Amount",
+    Range = {16, 30},
+    Increment = 1,
+    Suffix = " speed",
+    CurrentValue = 20,
+    Flag = "SpeedAmountSlider",
+    Callback = function(Value)
+        speedAmount = Value
+        if speedBoostEnabled then
+            if speedBoostConnection then speedBoostConnection() end
+            speedBoostConnection = startCFrameSpeed(speedAmount)
+        end
+    end,
+})
+
+-- Auto Rebound Section
+local ReboundSection = MovementTab:CreateSection("Auto Rebound")
+
+local AutoReboundToggle = MovementTab:CreateToggle({
+    Name = "Auto Rebound & Steal",
+    CurrentValue = false,
+    Flag = "AutoReboundToggle",
+    Callback = function(Value)
+        autoReboundEnabled = Value
+    end,
+})
+
+local ReboundOffsetSlider = MovementTab:CreateSlider({
+    Name = "Rebound Offset",
+    Range = {0, 6},
+    Increment = 0.5,
+    Suffix = " studs",
+    CurrentValue = 3,
+    Flag = "ReboundOffsetSlider",
+    Callback = function(Value)
+        reboundOffset = Value
+    end,
+})
+
+RunService.RenderStepped:Connect(function()
+    if not autoReboundEnabled then return end
+    local char = player.Character
+    if not char then return end
+    local hrp = char:FindFirstChild("HumanoidRootPart")
+    if not hrp then return end
+
+    local closestBall
+    local closestDist = math.huge
+
+    for _, child in ipairs(workspace:GetChildren()) do
+        if child.Name == "Basketball" then
+            local part = child:IsA("BasePart") and child or child:FindFirstChildWhichIsA("BasePart")
+            if part then
+                local dist = (part.Position - hrp.Position).Magnitude
+                if dist < closestDist then
+                    closestDist = dist
+                    closestBall = part
+                end
+            end
+        end
+    end
+
+    if closestBall then
+        local targetPosition = closestBall.Position + closestBall.CFrame.LookVector * reboundOffset
+        hrp.CFrame = CFrame.new(targetPosition)
+    end
+end)
+
+-- Ball Magnet Section
+local MagnetSection = MiscTab:CreateSection("Ball Magnet")
+
+local BallMagnetToggle = MiscTab:CreateToggle({
+    Name = "Ball Magnet",
+    CurrentValue = false,
+    Flag = "BallMagnetToggle",
+    Callback = function(Value)
+        ballMagnetEnabled = Value
+    end,
+})
+
+local MagnetDistanceSlider = MiscTab:CreateSlider({
+    Name = "Magnet Distance",
+    Range = {10, 85},
+    Increment = 5,
+    Suffix = " studs",
+    CurrentValue = 30,
+    Flag = "MagnetDistanceSlider",
+    Callback = function(Value)
+        magnetDistance = Value
+    end,
+})
+
+magnetConnection = RunService.Heartbeat:Connect(function()
+    if not ballMagnetEnabled then return end
+    
+    local char = player.Character
+    if not char then return end
+    local hrp = char:FindFirstChild("HumanoidRootPart")
+    if not hrp then return end
+    
+    for _, v in ipairs(workspace:GetDescendants()) do
+        if v:IsA("BasePart") and v.Name == "Basketball" then
+            local dist = (hrp.Position - v.Position).Magnitude
+            if dist <= magnetDistance then
+                firetouchinterest(hrp, v, 0)
+                firetouchinterest(hrp, v, 1)
+            end
+        end
+    end
+end)
+
+-- Update hitboxes continuously when steal reach is enabled
+RunService.RenderStepped:Connect(function()
+    if stealReachEnabled then
+        updateHitboxSizes()
+    end
+end)
+
+-- Cleanup on script unload
+Rayfield:LoadConfiguration()
+
+Rayfield:Notify({
+    Title = "Basketball Legends",
+    Content = "Script loaded successfully!",
+    Duration = 5,
+    Image = 4483362458,
+})
